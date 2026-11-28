@@ -38,8 +38,16 @@ public final class Injector {
     }
 
     public static void main(String[] args) throws Exception {
-        inputManager = InputManager.class.getDeclaredMethod("getInstance").invoke(null);
-        inject = InputManager.class.getMethod("injectInputEvent", InputEvent.class, int.class);
+        // Android 14 moved the process-wide input manager to InputManagerGlobal; InputManager.getInstance()
+        // there needs an Application, which a helper started with app_process doesn't have (NPE). scrcpy does the same.
+        Class<?> cls;
+        try {
+            cls = Class.forName("android.hardware.input.InputManagerGlobal");
+        } catch (ClassNotFoundException e) {
+            cls = InputManager.class;
+        }
+        inputManager = cls.getDeclaredMethod("getInstance").invoke(null);
+        inject = cls.getMethod("injectInputEvent", InputEvent.class, int.class);
         System.out.println("ready");
         System.out.flush();
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -230,10 +238,15 @@ public final class Injector {
         }
 
         private static boolean added() {
-            InputManager im = (InputManager) inputManager;
-            for (int id : im.getInputDeviceIds()) {
-                InputDevice dev = im.getInputDevice(id);
-                if (dev != null && NAME.equals(dev.getName())) return true;
+            // Reflection: inputManager is an InputManagerGlobal on Android 14+, an InputManager before.
+            try {
+                Class<?> c = inputManager.getClass();
+                Method get = c.getMethod("getInputDevice", int.class);
+                for (int id : (int[]) c.getMethod("getInputDeviceIds").invoke(inputManager)) {
+                    InputDevice dev = (InputDevice) get.invoke(inputManager, id);
+                    if (dev != null && NAME.equals(dev.getName())) return true;
+                }
+            } catch (Exception ignored) {
             }
             return false;
         }
